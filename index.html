@@ -312,6 +312,14 @@ body.dealing #hand .card{visibility:hidden}
 .box.auto .ebtn{display:none}
 .box .autoNote{display:none;font-size:13px;opacity:.7;margin:0}
 .box.auto .autoNote{display:block}
+#bRadio.on{background:#2f9e44;color:#fff;box-shadow:0 0 12px #2f9e44}
+#bRadio.load{opacity:.6}
+/* v18: table melds bigger + tighter, only the corner rank shows; smaller A/J/Q/K letters */
+.meld .card+.card{margin-left:calc(var(--w)*-.6)!important}
+.card.img .c{font-size:calc(var(--w)*.36)!important;min-width:calc(var(--w)*.34)!important;min-height:calc(var(--w)*.5)!important}
+.card.img .c i{font-size:calc(var(--w)*.24)!important}
+.meld .card.ten .c{letter-spacing:-.14em;transform:scaleX(.78);transform-origin:left top;left:calc(var(--w)*.03)}
+.meld .card .c{left:calc(var(--w)*.05)}
 </style>
 </head>
 <body>
@@ -366,7 +374,7 @@ body.dealing #hand .card{visibility:hidden}
       <div class="row"><button id="bLay">انزل</button><button id="bFin" class="fin">افرش</button></div>
       <button id="bDisc" class="red">ارمي</button>
       <button id="bBack" class="ghost">رجّع الورقة</button>
-      <div class="row"><button id="bSort" class="ghost">رتّب</button><button class="icon ghost" id="menuBtn" aria-label="القائمة">☰</button></div>
+      <div class="row"><button id="bSort" class="ghost">رتّب</button><button class="icon ghost" id="bRadio" aria-label="راديو موزاييك">📻</button><button class="icon ghost" id="menuBtn" aria-label="القائمة">☰</button></div>
     </div>
   </div>
   <div class="hand" id="hand"></div>
@@ -700,7 +708,7 @@ function cardHTML(c,extra='',inner=''){
   if(!c)return '';
   if(c.down)return `<div class="card back ${extra}" data-id="${c.id}"></div>`;
   if(c.j)return `<div class="card jk img fj${Math.abs(c.id|0)%2} ${extra}" data-id="${c.id}">${inner}<span class="c">JOKER</span></div>`;
-  if(c.r>=2&&c.r<=10)return `<div class="card num s${c.s} ${RED[c.s]?'r':''} ${extra}" data-id="${c.id}">${inner}<span class="pip"></span><span class="c">${c.r}<i>${SUITS[c.s]}\uFE0E</i></span><span class="c2">${c.r}</span></div>`;
+  if(c.r>=2&&c.r<=10)return `<div class="card num s${c.s} ${RED[c.s]?'r':''}${c.r===10?' ten':''} ${extra}" data-id="${c.id}">${inner}<span class="pip"></span><span class="c">${c.r}<i>${SUITS[c.s]}\uFE0E</i></span><span class="c2">${c.r}</span></div>`;
   return `<div class="card img f${c.s}_${c.r===14?1:c.r} ${RED[c.s]?'r':''} ${extra}" data-id="${c.id}">${inner}<span class="c">${rname(c.r)}<i>${SUITS[c.s]}\uFE0E</i></span></div>`;
 }
 const chip=c=>c.j?`<div class="mc jk" data-id="${c.id}"><b>★</b><i>J</i></div>`:`<div class="mc ${RED[c.s]?'r':''}" data-id="${c.id}"><b>${rname(c.r)}</b><i>${SUITS[c.s]}</i></div>`;
@@ -733,7 +741,7 @@ let TARGET=601;
 const firstTour=()=>G&&(G.turns||0)<nPlayers;
 const COLS=['#c4552d','#2f7d4f','#8a3ea8','#b8860b'];
 let TURN=20;try{TURN=+localStorage.getItem('rami_t2')||20}catch(e){}
-const playable=c=>!c.j&&G.table.some(m=>extendMeld(m,[c],m.pref));
+const playable=c=>!c.j&&G.table.some(m=>extendMeld(m,[c],m.pref)||trySwap(m,c));
 
 function zoneHTML(i){
   const ms=G.table.map((m,k)=>[m,k]).filter(([m])=>m.owner===i);
@@ -813,7 +821,7 @@ function fitTable(){
     if(!z.offsetParent)continue;
     const has=!!z.querySelector('.meld');
     z.classList.toggle('empty',!has);
-    let mw=Math.min(z.id==='z0'?38:34,H*(z.id==='z0'?0.09:0.08));
+    let mw=Math.min(z.id==='z0'?48:44,H*(z.id==='z0'?0.115:0.105));
     for(let k=0;k<12;k++){
       z.style.setProperty('--mw',mw.toFixed(1)+'px');
       if(!(z.scrollHeight>z.clientHeight+1||z.scrollWidth>z.clientWidth+1))break;
@@ -1110,32 +1118,27 @@ function planFinish(hand,mustUse){
   }
   return null;
 }
-function simFinish(cards,melds,needSwap){
+function simFinish(cards,melds,jokerLast){
+  // jokerLast: the face-down card will be a joker freed from the table
   const tbl=G.table.map(m=>({cards:m.cards.slice(),a:m.a,pref:m.pref,owner:m.owner}));
-  const acts=[];let left=cards.slice(),freed=null;
+  const acts=[];let left=cards.slice(),pool=[];
   for(const m of melds){const a=analyze(m);if(!a||!m.every(c=>left.includes(c)))continue;left=left.filter(c=>!m.includes(c));tbl.push({cards:m.slice(),a,owner:-1});acts.push({t:'meld',cards:m});}
+  const ext=c=>{for(let k=0;k<tbl.length;k++){const m=tbl[k];const res=extendMeld(m,[c],m.pref);
+    if(res){m.cards=res[0].cards;m.a=res[0].a;if(res[1]){m.pref=undefined;tbl.splice(k+1,0,{cards:res[1].cards,a:res[1].a,owner:m.owner});}acts.push({t:'ext',k,c});return true;}}return false;};
+  const swp=c=>{if(c.j)return false;for(let k=0;k<tbl.length;k++){const sw=trySwap(tbl[k],c);
+    if(sw){tbl[k].cards=sw.nc;tbl[k].a=sw.na;pool.push(sw.jk);acts.push({t:'swap',k,c});return true;}}return false;};
   let prog=true;
-  while(left.length&&prog){
+  while(prog&&(left.length||pool.length>(jokerLast?1:0))){
     prog=false;
-    for(const c of left){
-      let done=false;
-      for(let k=0;k<tbl.length&&!done;k++){
-        const m=tbl[k];
-        const res=extendMeld(m,[c],m.pref);
-        if(res){m.cards=res[0].cards;m.a=res[0].a;if(res[1]){m.pref=undefined;tbl.splice(k+1,0,{cards:res[1].cards,a:res[1].a,owner:m.owner});}acts.push({t:'ext',k,c});done=true;}
-      }
-      if(!done&&needSwap&&!freed&&!c.j){
-        for(let k=0;k<tbl.length&&!done;k++){
-          const sw=trySwap(tbl[k],c);
-          if(sw){tbl[k].cards=sw.nc;tbl[k].a=sw.na;freed=sw.jk;acts.push({t:'swap',k,c});done=true;}
-        }
-      }
-      if(done){left=left.filter(x=>x!==c);prog=true;break;}
-    }
+    // real cards first: extend, else replace a joker
+    for(const c of left){if(ext(c)||swp(c)){left=left.filter(x=>x!==c);prog=true;break;}}
+    if(prog)continue;
+    // a joker freed this turn never stays in the hand: it goes straight onto a meld
+    if(pool.length>(jokerLast?1:0)){const c=pool[0];if(ext(c)){pool.shift();prog=true;}}
   }
   if(left.length)return null;
-  if(needSwap&&!freed)return null;
-  return {acts,freed};
+  if(pool.length!==(jokerLast?1:0))return null;
+  return {acts,freed:pool[0]||null};
 }
 // carry out a finish plan for player i, one visible step at a time, then throw the last card face down
 async function runFinish(i,plan){
@@ -1221,6 +1224,7 @@ async function botTurn(i){
   if(p.opened)await stepJokers(p,i,3);
   render();
   const d=botDiscard(p);
+  if(p.hand.length>1&&playable(d)&&p.hand.some(x=>!x.j&&!playable(x))){scores[i]+=50;G.pen[i]+=50;console.error('guard: bot بلاس penalty');}
   {const zr=zoneEl(i).querySelector('.av');if(zr)G.flyFrom[d.id]=lrect(zr);}
   const lastC=p.hand.length===1;removeFromHand(p,[d]);d.by=i;sfx('discard');if(lastC)d.down=true;G.discard.push(d);
   G.log=`رمى ${ctext(d)}`;
@@ -1364,21 +1368,23 @@ function hideBanner(){$('banner')?.remove();}
 /* ---------- sound effects (synthesised, light) ---------- */
 let AC=null,MUTE=false;try{MUTE=localStorage.getItem('rami_mute')==='1'}catch(e){}
 function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){return null;}}if(AC.state==='suspended')AC.resume();return AC;}
-function tone(f,d,type='sine',g=.12,delay=0,f2){const a=ac();if(!a)return;const t=a.currentTime+delay,o=a.createOscillator(),v=a.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(g,t+.008);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(a.destination);o.start(t);o.stop(t+d+.02);}
+function tone(f,d,type='sine',g=.12,delay=0,f2){const a=ac();if(!a)return;const t=a.currentTime+delay,o=a.createOscillator(),v=a.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(g,t+.02);v.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(v).connect(a.destination);o.start(t);o.stop(t+d+.02);}
 function noise(d,freq,g=.2,delay=0,q=1){const a=ac();if(!a)return;const t=a.currentTime+delay,len=Math.floor(a.sampleRate*d),buf=a.createBuffer(1,len,a.sampleRate),ch=buf.getChannelData(0);for(let i=0;i<len;i++)ch[i]=(Math.random()*2-1)*(1-i/len);const src=a.createBufferSource();src.buffer=buf;const f=a.createBiquadFilter();f.type='bandpass';f.frequency.setValueAtTime(freq,t);f.frequency.exponentialRampToValueAtTime(freq*.4,t+d);f.Q.value=q;const v=a.createGain();v.gain.value=g;src.connect(f).connect(v).connect(a.destination);src.start(t);}
 function sfx(k){
   if(MUTE)return;
   try{
-  if(k==='draw')noise(.16,2600,.28,0,.8);
-  else if(k==='discard'){noise(.05,3200,.35,0,1.2);tone(190,.07,'sine',.14);}
-  else if(k==='lay'){tone(523,.16,'triangle',.1);tone(784,.22,'triangle',.09,.09);}
-  else if(k==='plus')tone(660,.12,'triangle',.08);
-  else if(k==='joker')[880,1109,1319,1760].forEach((f,i)=>tone(f,.14,'triangle',.08,i*.06));
-  else if(k==='emo')tone(320,.09,'sine',.12,0,900);
-  else if(k==='win')[523,659,784,1047,784,1047].forEach((f,i)=>tone(f,.2,'triangle',.1,i*.11));
-  else if(k==='deal')noise(.045,4200,.12,0,.9);
-  else if(k==='shuffle'){for(let n=0;n<9;n++)noise(.05,3000+Math.random()*1500,.16,n*.065,.8);}
-  else if(k==='bad')tone(150,.3,'square',.06);
+  // soft "tap" of a card: low, muted, short
+  const tap=(g=.05,d=0)=>{noise(.06,900,g,d,.7);tone(170,.06,'sine',.025,d);};
+  if(k==='draw')tap(.045);
+  else if(k==='discard')tap(.055);
+  else if(k==='lay'){tap(.04);tone(440,.18,'sine',.03,.04);}
+  else if(k==='plus')tone(520,.14,'sine',.03);
+  else if(k==='joker')[660,830,990].forEach((f,i)=>tone(f,.16,'sine',.028,i*.07));
+  else if(k==='emo')tone(380,.12,'sine',.03,0,560);
+  else if(k==='win')[523,659,784,1047].forEach((f,i)=>tone(f,.26,'sine',.04,i*.12));
+  else if(k==='deal')noise(.04,1100,.035,0,.7);
+  else if(k==='shuffle'){for(let n=0;n<7;n++)noise(.05,1000+Math.random()*400,.04,n*.07,.7);}
+  else if(k==='bad')tone(220,.22,'sine',.04,0,170);
   }catch(e){}
 }
 
@@ -1405,6 +1411,37 @@ $('emoGrid').addEventListener('click',e=>{const im=e.target.closest('img');if(!i
   if(Math.random()<.5){const j=1+(Math.random()*(nPlayers-1)|0);const back={0:[9,6],1:[3,2],2:[10,9],3:[14,9],5:[6,7],6:[2,10],7:[4,11],8:[7,2],12:[0,6],13:[7,14],14:[14,9]}[+im.dataset.k]||[9,11];setTimeout(()=>showEmo(j,back[Math.random()*back.length|0]),1400);}});
 $('emoOv').addEventListener('click',e=>{if(e.target.id==='emoOv')$('emoOv').classList.remove('show');});
 $('seat0').addEventListener('click',()=>$('emoOv').classList.add('show'));
+
+/* ---------- radio: Mosaique FM live ---------- */
+const RADIO={el:null,on:false};
+const RADIO_URLS=['https://radio.mosaiquefm.net/mosalive','https://radio.mosaiquefm.net:8000/mosalive'];
+async function radioCandidates(){
+  const out=RADIO_URLS.slice();
+  for(const h of ['de1','fi1','nl1']){
+    try{
+      const r=await fetch(`https://${h}.api.radio-browser.info/json/stations/search?name=mosaique&countrycode=TN&order=votes&reverse=true&hidebroken=true&limit=5`);
+      if(!r.ok)continue;const js=await r.json();
+      js.map(x=>x.url_resolved||x.url).filter(u=>u&&u.startsWith('https:')).forEach(u=>{if(!out.includes(u))out.push(u)});
+      break;
+    }catch(e){}
+  }
+  return out;
+}
+async function radioPlay(){
+  const b=$('bRadio');b.classList.add('load');
+  if(!RADIO.el){RADIO.el=new Audio();RADIO.el.volume=.6;}
+  const list=await radioCandidates();
+  for(const u of list){
+    if(!RADIO.on)break;
+    try{RADIO.el.src=u;await RADIO.el.play();b.classList.remove('load');b.classList.add('on');toast('📻 موزاييك FM');return;}catch(e){}
+  }
+  b.classList.remove('load','on');RADIO.on=false;toast('الإذاعة ما خدمتش توا، جرّب بعد شوية');
+}
+$('bRadio').addEventListener('click',()=>{
+  RADIO.on=!RADIO.on;
+  if(RADIO.on)radioPlay();
+  else{RADIO.el?.pause();if(RADIO.el)RADIO.el.removeAttribute('src');$('bRadio').classList.remove('on','load');}
+});
 layoutStage();
 window.__rami={planFinishHuman,render,handAnalyze,analyze,findMelds,handGroups,get G(){return G},onLay,onStock,discardCard,playable,planFinish};
 }
